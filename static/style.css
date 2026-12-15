@@ -11,7 +11,14 @@
   --text-dim: #9aa0b4;
   --accent: #7c9bff;
   --accent-strong: #5c7ce0;
-  --important: #fdf639;
+  --danger: #fdf639;
+  --priority-low: #2e7d32;
+  --priority-med: #b8860b;
+  --priority-high: #c62828;
+  --core-bg: #d6ebff;
+  --core-text: #1565c0;
+  --core-missing-bg: #fde0e0;
+  --core-missing-text: #c62828;
 }
 
 * {
@@ -89,21 +96,16 @@ body {
   box-shadow: 0 0 0 2px var(--accent);
 }
 
-.card.has-trl {
-  border-color: var(--trl-color);
+.card.priority-low {
+  border-color: var(--priority-low);
 }
 
-.card.important {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--important) 14%, var(--surface)), var(--surface) 60%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--important) 55%, transparent);
+.card.priority-med {
+  border-color: var(--priority-med);
 }
 
-.card.important.selected {
-  box-shadow: 0 0 0 2px var(--accent), inset 0 0 0 1px color-mix(in srgb, var(--important) 55%, transparent);
-}
-
-.card.important-descendant {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--important) 45%, transparent);
+.card.priority-high {
+  border-color: var(--priority-high);
 }
 
 .card-header {
@@ -114,16 +116,8 @@ body {
   background: var(--header-bg);
 }
 
-.card.important > .card-header {
-  background: color-mix(in srgb, var(--important) 20%, var(--header-bg));
-}
-
 .card.selected > .card-header {
   background: var(--header-bg-selected);
-}
-
-.card.important.selected > .card-header {
-  background: color-mix(in srgb, var(--important) 20%, var(--header-bg-selected));
 }
 
 .card.has-children:hover > .card-header {
@@ -136,11 +130,6 @@ body {
   letter-spacing: 0.01em;
 }
 
-.card-flag {
-  color: var(--important);
-  font-size: 0.9em;
-}
-
 .card-trl-badge {
   flex: 0 0 auto;
   font-size: 0.7rem;
@@ -150,6 +139,22 @@ body {
   border: 1px solid var(--trl-color);
   color: var(--trl-color);
   white-space: nowrap;
+}
+
+.card-core-badge {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--core-bg);
+  color: var(--core-text);
+  white-space: nowrap;
+}
+
+.card-core-badge.missing {
+  background: var(--core-missing-bg);
+  color: var(--core-missing-text);
 }
 
 .card-toggle {
@@ -270,8 +275,8 @@ body {
 }
 
 .card-action-btn.danger:hover {
-  color: var(--important);
-  border-color: color-mix(in srgb, var(--important) 55%, var(--border));
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
 }
 
 .card.editing {
@@ -332,23 +337,34 @@ body {
   background: var(--trl-color);
 }
 
-.important-toggle-btn {
-  width: 1.5rem;
-  height: 1.5rem;
-  margin-left: 0.4rem;
-  font-size: 0.6rem;
-  color: var(--text-dim);
-  float: right;
+.priority-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.priority-picker-btn {
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.15rem 0.6rem;
+  color: var(--priority-color);
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--priority-color);
   border-radius: 6px;
   cursor: pointer;
 }
 
-.important-toggle-btn.active {
+.priority-picker-btn.active {
   color: var(--bg);
-  background: var(--important);
-  border-color: var(--important);
+  background: var(--priority-color);
+}
+
+input[type="text"].edit-core-input {
+  font-size: 0.72rem;
+  padding: 0.3rem 0.45rem;
 }
 
 .contact-edit-rows {

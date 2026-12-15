@@ -285,17 +285,36 @@
       })(n);
     }
 
-    var isImportant = !!card.important;
-    var importantBtn = document.createElement("button");
-    importantBtn.type = "button";
-    importantBtn.className = "important-toggle-btn" + (isImportant ? " active" : "");
-    importantBtn.textContent = "★";
-    importantBtn.title = "Mark important";
-    importantBtn.addEventListener("click", function () {
-      isImportant = !isImportant;
-      importantBtn.classList.toggle("active", isImportant);
+    var priorityRow = document.createElement("div");
+    priorityRow.className = "priority-picker";
+    form.appendChild(priorityRow);
+
+    var priorityLevels = ["low", "med", "high"];
+    var priorityLabels = { low: "Low", med: "Med", high: "High" };
+    var selectedPriority = card.priority || null;
+    var priorityButtons = [];
+    priorityLevels.forEach(function (level) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "priority-picker-btn" + (level === selectedPriority ? " active" : "");
+      b.textContent = priorityLabels[level];
+      b.style.setProperty("--priority-color", "var(--priority-" + level + ")");
+      b.addEventListener("click", function () {
+        selectedPriority = selectedPriority === level ? null : level;
+        priorityButtons.forEach(function (btn, i) {
+          btn.classList.toggle("active", priorityLevels[i] === selectedPriority);
+        });
+      });
+      priorityRow.appendChild(b);
+      priorityButtons.push(b);
     });
-    statusRow.appendChild(importantBtn);
+
+    var coreInput = document.createElement("input");
+    coreInput.type = "text";
+    coreInput.className = "edit-core-input";
+    coreInput.value = card.core || "";
+    coreInput.placeholder = "Core designator (e.g. P-II.1.3)";
+    form.appendChild(coreInput);
 
     var contactsWrap = document.createElement("div");
     contactsWrap.className = "contact-edit-rows";
@@ -373,7 +392,8 @@
         descArea.value === (card.description || "") &&
         collectContacts().length === (card.contacts || []).length &&
         selectedTrl === (card.trl || null) &&
-        isImportant === !!card.important
+        selectedPriority === (card.priority || null) &&
+        coreInput.value.trim() === (card.core || "")
       );
     }
 
@@ -388,7 +408,8 @@
         description: descArea.value,
         contacts: collectContacts(),
         trl: selectedTrl,
-        important: isImportant,
+        priority: selectedPriority,
+        core: coreInput.value,
       })
         .then(function () {
           editingPath = null;
@@ -429,12 +450,7 @@
     var classes = ["card"];
     if (isSelected) classes.push("selected");
     if (hasChildren(card)) classes.push("has-children");
-    if (card.trl) classes.push("has-trl");
-    if (card.important) {
-      classes.push("important");
-    } else if (card.has_important) {
-      classes.push("important-descendant");
-    }
+    if (card.priority) classes.push("priority-" + card.priority);
     el.className = classes.join(" ");
     if (card.trl_color) {
       el.style.setProperty("--trl-color", card.trl_color);
@@ -442,14 +458,6 @@
 
     var header = document.createElement("div");
     header.className = "card-header";
-
-    if (card.important) {
-      var flag = document.createElement("span");
-      flag.className = "card-flag";
-      flag.textContent = "★";
-      flag.title = "Important";
-      header.appendChild(flag);
-    }
 
     var title = document.createElement("span");
     title.className = "card-title";
@@ -465,9 +473,14 @@
     if (card.trl) {
       var badge = document.createElement("span");
       badge.className = "card-trl-badge";
-      badge.textContent = "TRL " + card.trl;
+      badge.textContent = "TRL" + card.trl;
       header.appendChild(badge);
     }
+
+    var coreBadge = document.createElement("span");
+    coreBadge.className = "card-core-badge" + (card.core ? "" : " missing");
+    coreBadge.textContent = card.core || "P-?";
+    header.appendChild(coreBadge);
 
     if (hasChildren(card)) {
       var toggle = document.createElement("span");

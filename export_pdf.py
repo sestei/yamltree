@@ -5,8 +5,8 @@ Standalone script, not wired into the Flask app. Lays the tree out
 itself (not via Graphviz) and draws strictly horizontal/vertical
 connectors in the classic org-chart style: a single trunk line leaves
 the parent, meets a bus line, and the bus fans out into one drop per
-child. Each card is styled like the web UI's cards (TRL border/fill
-colors, important star + highlight) but on a white background.
+child. Each card has a white background with a border colored by its
+priority (low/med/high), a TRL pillbox, and a "core" designator pillbox.
 
 Usage:
     python3 export_pdf.py [path/to/main.yaml] [-o output.pdf]
@@ -14,6 +14,7 @@ Usage:
     python3 export_pdf.py --direction LR   # root on the left, growing right (default)
     python3 export_pdf.py --collapse "Recycling Cavities" --collapse "Arm Cavities"
     python3 export_pdf.py --inherit-trl   # parents without a TRL show the worst descendant's
+    python3 export_pdf.py --redact-trl    # TRL badges show a grey "TRL ???" placeholder
 
 Requires the `reportlab` pip package (no system/binary dependency).
 """
@@ -44,8 +45,6 @@ TRUNK_LENGTH = 20
 MARGIN = 40
 EDGE_COLOR = "#777777"
 BORDER_DEFAULT = "#999999"
-IMPORTANT_FILL = "#fff7cc"
-IMPORTANT_STAR_COLOR = "#b8860b"
 BADGE_FONT = "Helvetica-Bold"
 BADGE_SIZE = 7
 BADGE_HEIGHT = 13
@@ -54,6 +53,16 @@ COLLAPSE_LINE_LENGTH = 34
 COLLAPSE_LABEL_FONT = "Helvetica-Oblique"
 COLLAPSE_LABEL_SIZE = 9
 COLLAPSE_LABEL_COLOR = "#777777"
+REDACTED_BADGE_COLOR = "#999999"
+REDACTED_BADGE_TEXT = "TRL ???"
+BADGE_GAP = 4
+# Priority no longer gets its own pillbox; it colors the card border instead.
+PRIORITY_BORDER_COLORS = {"low": "#2e7d32", "med": "#b8860b", "high": "#c62828"}
+CORE_BG_COLOR = "#d6ebff"
+CORE_TEXT_COLOR = "#1565c0"
+CORE_MISSING_BG_COLOR = "#fde0e0"
+CORE_MISSING_TEXT_COLOR = "#c62828"
+CORE_MISSING_TEXT = "P-?"
 
 
 def _hex(r, g, b):
@@ -65,13 +74,9 @@ def trl_hue(trl):
 
 
 def trl_border_color(trl):
-    """TRL border color tuned for a white page: bold and saturated."""
+    """TRL pill color: bold and saturated. No longer used for the card border
+    itself (that's driven by priority now), just the TRL badge."""
     return _hex(*colorsys.hls_to_rgb(trl_hue(trl), 0.28, 0.95))
-
-
-def trl_fill_color(trl):
-    """Light tint of the same hue, used as the card's background."""
-    return _hex(*colorsys.hls_to_rgb(trl_hue(trl), 0.93, 0.75))
 
 
 def markdown_to_plain(text):
@@ -84,14 +89,28 @@ def markdown_to_plain(text):
 
 def card_status(card):
     trl = None
-    important = False
     for token in parse_status_tokens(card.get("status")):
         match = TRL_RE.match(token)
         if match:
             trl = int(match.group(1))
-        elif token == "important":
-            important = True
-    return trl, important
+    return trl
+
+
+def card_priority(card):
+    """Returns one of 'low'/'med'/'high', or None if missing/unrecognized."""
+    raw = card.get("priority")
+    if not raw:
+        return None
+    token = str(raw).strip().casefold()
+    return token if token in PRIORITY_BORDER_COLORS else None
+
+
+def card_core(card):
+    raw = card.get("core")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
 
 
 def wrap_to_width(text, font, size, max_width):
@@ -133,19 +152,21 @@ class Box:
         self.trl = None
         self.effective_trl = None
         self.trl_inherited = False
-        self.important = False
+        self.priority = None
+        self.core = None
         self.title_lines = []
         self.contact_lines = []
         self.desc_lines = []
         self.collapsed_count = 0
 
-    def compute_content(self):
-        self.trl, self.important = card_status(self.card)
+    def compute_content(self, redact_trl=False):
+        self.trl = card_status(self.card)
+        self.priority = card_priority(self.card)
+        self.core = card_core(self.card)
         title = self.card.get("title") or "Untitled"
-        star = " ★" if self.important else ""
         avail = BOX_WIDTH - 2 * PAD
 
-        self.title_lines = wrap_to_width(title + star, TITLE_FONT, TITLE_SIZE, avail)
+        self.title_lines = wrap_to_width(title, TITLE_FONT, TITLE_SIZE, avail)
 
         for contact in self.card.get("contacts") or []:
             self.contact_lines.extend(
@@ -153,16 +174,16 @@ class Box:
             )
 
         description = self.card.get("description")
-        if description:
+        if description and not redact_trl:
             for para in markdown_to_plain(description).split("\n\n"):
                 para = " ".join(para.split())
                 if para:
                     self.desc_lines.extend(wrap_to_width(para, BODY_FONT, BODY_SIZE, avail))
 
-    def compute_height(self):
+    def compute_height(self, redact_trl=False):
         height = PAD * 2 + len(self.title_lines) * TITLE_LEADING
-        if self.effective_trl:
-            height += 2 + BADGE_HEIGHT + 4
+        # The priority pill is always shown, so the badge row is always present.
+        height += 2 + BADGE_HEIGHT + 4
         if self.contact_lines:
             height += 6 + len(self.contact_lines) * BODY_LEADING
         if self.desc_lines:
@@ -177,9 +198,9 @@ def count_descendants(card):
     return total
 
 
-def build_tree(card, depth=0, collapse_titles=frozenset(), matched=None):
+def build_tree(card, depth=0, collapse_titles=frozenset(), matched=None, redact_trl=False):
     box = Box(card, depth)
-    box.compute_content()
+    box.compute_content(redact_trl)
     title = (card.get("title") or "Untitled").strip()
     if title.casefold() in collapse_titles:
         if matched is not None:
@@ -187,17 +208,19 @@ def build_tree(card, depth=0, collapse_titles=frozenset(), matched=None):
         box.collapsed_count = count_descendants(card)
     else:
         for child in card.get("subcards") or []:
-            box.children.append(build_tree(child, depth + 1, collapse_titles, matched))
+            box.children.append(
+                build_tree(child, depth + 1, collapse_titles, matched, redact_trl)
+            )
     return box
 
 
-def resolve_trl_inheritance(box, inherit=False):
+def resolve_trl_inheritance(box, inherit=False, redact_trl=False):
     """A card without its own TRL inherits the lowest (least mature)
     effective TRL among its children, recursively, when `inherit` is
     enabled. Inherited values are flagged so the badge can be marked as
     derived rather than explicit."""
     for child in box.children:
-        resolve_trl_inheritance(child, inherit)
+        resolve_trl_inheritance(child, inherit, redact_trl)
 
     if box.trl is not None:
         box.effective_trl = box.trl
@@ -208,7 +231,7 @@ def resolve_trl_inheritance(box, inherit=False):
             box.effective_trl = min(child_trls)
             box.trl_inherited = True
 
-    box.compute_height()
+    box.compute_height(redact_trl)
 
 
 def assign_primary(box, counter, direction):
@@ -284,20 +307,15 @@ def box_rect(box, direction, page_width, page_height):
     return x_left, y_bottom
 
 
-def draw_box(c, box, direction, page_width, page_height):
+def draw_box(c, box, direction, page_width, page_height, redact_trl=False):
     x_left, y_bottom = box_rect(box, direction, page_width, page_height)
     y_top = y_bottom + box.height
 
-    border = trl_border_color(box.trl) if box.trl else BORDER_DEFAULT
-    fill = trl_fill_color(box.trl) if box.trl else "#ffffff"
+    border = PRIORITY_BORDER_COLORS.get(box.priority, BORDER_DEFAULT)
+    fill = "#ffffff"
 
     c.setFillColor(HexColor(fill))
     c.rect(x_left, y_bottom, BOX_WIDTH, box.height, fill=1, stroke=0)
-
-    if box.important:
-        header_h = PAD + len(box.title_lines) * TITLE_LEADING
-        c.setFillColor(HexColor(IMPORTANT_FILL))
-        c.rect(x_left, y_top - header_h, BOX_WIDTH, header_h, fill=1, stroke=0)
 
     c.setStrokeColor(HexColor(border))
     c.setLineWidth(1.6)
@@ -305,37 +323,61 @@ def draw_box(c, box, direction, page_width, page_height):
 
     text_y = y_top - PAD
     c.setFont(TITLE_FONT, TITLE_SIZE)
-    c.setFillColor(HexColor(IMPORTANT_STAR_COLOR if box.important else "#111111"))
+    c.setFillColor(HexColor("#111111"))
     for line in box.title_lines:
         c.drawString(x_left + PAD, text_y - TITLE_SIZE * 0.85, line)
         text_y -= TITLE_LEADING
-    if box.important:
-        c.setFillColor(HexColor("#111111"))
 
-    if box.effective_trl:
-        text_y -= 2
-        badge_color = trl_border_color(box.effective_trl)
-        badge_text = "TRL{}".format(box.effective_trl)
-        if box.trl_inherited:
-            badge_text += " ✦"
+    # Badge row: TRL pill (if any) followed by the core pill (always shown).
+    text_y -= 2
+    badge_x = x_left + PAD
+    badge_bottom = text_y - BADGE_HEIGHT
+
+    if box.effective_trl or redact_trl:
+        if redact_trl:
+            badge_color = REDACTED_BADGE_COLOR
+            badge_text = REDACTED_BADGE_TEXT
+        else:
+            badge_color = trl_border_color(box.effective_trl)
+            badge_text = "TRL{}".format(box.effective_trl)
+            if box.trl_inherited:
+                badge_text += " ✦"
         badge_w = stringWidth(badge_text, BADGE_FONT, BADGE_SIZE) + 2 * BADGE_PAD_X
-        badge_bottom = text_y - BADGE_HEIGHT
-        if box.trl_inherited:
+        if box.trl_inherited and not redact_trl:
             # Hollow pill for an inherited (derived, not explicitly set) TRL.
             c.setFillColor(HexColor("#ffffff"))
             c.setStrokeColor(HexColor(badge_color))
             c.setLineWidth(1)
-            c.roundRect(x_left + PAD, badge_bottom, badge_w, BADGE_HEIGHT, 3, fill=1, stroke=1)
+            c.roundRect(badge_x, badge_bottom, badge_w, BADGE_HEIGHT, 3, fill=1, stroke=1)
             c.setFillColor(HexColor(badge_color))
         else:
             c.setFillColor(HexColor(badge_color))
-            c.roundRect(x_left + PAD, badge_bottom, badge_w, BADGE_HEIGHT, 3, fill=1, stroke=0)
+            c.roundRect(badge_x, badge_bottom, badge_w, BADGE_HEIGHT, 3, fill=1, stroke=0)
             c.setFillColor(HexColor("#ffffff"))
         c.setFont(BADGE_FONT, BADGE_SIZE)
         c.drawCentredString(
-            x_left + PAD + badge_w / 2, badge_bottom + BADGE_HEIGHT / 2 - BADGE_SIZE * 0.35, badge_text
+            badge_x + badge_w / 2, badge_bottom + BADGE_HEIGHT / 2 - BADGE_SIZE * 0.35, badge_text
         )
-        text_y = badge_bottom - 4
+        badge_x += badge_w + BADGE_GAP
+
+    if box.core:
+        core_bg = CORE_BG_COLOR
+        core_text_color = CORE_TEXT_COLOR
+        core_text = box.core
+    else:
+        core_bg = CORE_MISSING_BG_COLOR
+        core_text_color = CORE_MISSING_TEXT_COLOR
+        core_text = CORE_MISSING_TEXT
+    core_w = stringWidth(core_text, BADGE_FONT, BADGE_SIZE) + 2 * BADGE_PAD_X
+    c.setFillColor(HexColor(core_bg))
+    c.roundRect(badge_x, badge_bottom, core_w, BADGE_HEIGHT, 3, fill=1, stroke=0)
+    c.setFillColor(HexColor(core_text_color))
+    c.setFont(BADGE_FONT, BADGE_SIZE)
+    c.drawCentredString(
+        badge_x + core_w / 2, badge_bottom + BADGE_HEIGHT / 2 - BADGE_SIZE * 0.35, core_text
+    )
+
+    text_y = badge_bottom - 4
 
     if box.contact_lines:
         text_y -= 6
@@ -354,7 +396,7 @@ def draw_box(c, box, direction, page_width, page_height):
             text_y -= BODY_LEADING
 
     for child in box.children:
-        draw_box(c, child, direction, page_width, page_height)
+        draw_box(c, child, direction, page_width, page_height, redact_trl=redact_trl)
 
 
 def collect_collapsed(box, acc):
@@ -489,6 +531,13 @@ def main():
         help="A card without its own TRL status shows the lowest (least mature) TRL found "
         "among its descendants, marked with a hollow pill and a ✦. Off by default.",
     )
+    parser.add_argument(
+        "--redact-trl",
+        action="store_true",
+        help="Replace every TRL badge with a grey 'TRL ???' placeholder (even on cards with "
+        "no TRL set) and omit description text, for sharing the tree without revealing TRL "
+        "values or descriptions. Off by default.",
+    )
     args = parser.parse_args()
 
     yaml = YAML(typ="safe")
@@ -497,11 +546,13 @@ def main():
 
     collapse_titles = frozenset(t.strip().casefold() for t in args.collapse)
     matched = set()
-    root = build_tree(root_card, collapse_titles=collapse_titles, matched=matched)
+    root = build_tree(
+        root_card, collapse_titles=collapse_titles, matched=matched, redact_trl=args.redact_trl
+    )
     for title in args.collapse:
         if title.strip().casefold() not in matched:
             print("Warning: --collapse {!r} did not match any card title".format(title))
-    resolve_trl_inheritance(root, inherit=args.inherit_trl)
+    resolve_trl_inheritance(root, inherit=args.inherit_trl, redact_trl=args.redact_trl)
 
     counter = [0.0]
     assign_primary(root, counter, args.direction)
@@ -534,7 +585,7 @@ def main():
 
     draw_metadata(c, root_card, page_height)
     draw_connectors(c, root, args.direction, page_width, page_height)
-    draw_box(c, root, args.direction, page_width, page_height)
+    draw_box(c, root, args.direction, page_width, page_height, redact_trl=args.redact_trl)
 
     c.save()
     print("Wrote {}".format(output))

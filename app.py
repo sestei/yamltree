@@ -14,6 +14,7 @@ app = Flask(__name__)
 YAML_FILE = os.environ.get("YAMLTREE_FILE", os.path.join(os.path.dirname(__file__), "main.yaml"))
 
 TRL_RE = re.compile(r"^trl([1-9])$")
+PRIORITY_LEVELS = ("low", "med", "high")
 
 yaml_rt = YAML()
 yaml_rt.preserve_quotes = True
@@ -29,12 +30,10 @@ def parse_status_tokens(raw):
     return [t.lower() for t in tokens if t]
 
 
-def encode_status(trl, important):
+def encode_status(trl):
     tokens = []
     if trl:
         tokens.append("trl{}".format(int(trl)))
-    if important:
-        tokens.append("important")
     return " ".join(tokens) if tokens else None
 
 
@@ -42,6 +41,21 @@ def trl_color(trl):
     hue = (trl - 1) / 8.0 * 120.0 / 360.0
     r, g, b = colorsys.hls_to_rgb(hue, 0.34, 0.55)
     return "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+
+
+def parse_priority(raw):
+    """Returns one of 'low'/'med'/'high', or None if missing/unrecognized."""
+    if not raw:
+        return None
+    token = str(raw).strip().casefold()
+    return token if token in PRIORITY_LEVELS else None
+
+
+def parse_core(raw):
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
 
 
 def to_plain(node):
@@ -54,9 +68,8 @@ def to_plain(node):
 
 
 def process_card(card, path=None):
-    """Convert descriptions to HTML, parse `status` into trl/important flags,
-    stamp each card with its `_path` (index list from the root), and return
-    whether this card or any descendant is marked important."""
+    """Convert descriptions to HTML, parse `status` into a trl flag, and
+    stamp each card with its `_path` (index list from the root)."""
     path = path if path is not None else []
     card["_path"] = list(path)
 
@@ -64,25 +77,18 @@ def process_card(card, path=None):
         card["description_html"] = markdown.markdown(card["description"])
 
     trl = None
-    important = False
     for token in parse_status_tokens(card.get("status")):
         match = TRL_RE.match(token)
         if match:
             trl = int(match.group(1))
-        elif token == "important":
-            important = True
 
     card["trl"] = trl
     card["trl_color"] = trl_color(trl) if trl else None
-    card["important"] = important
+    card["priority"] = parse_priority(card.get("priority"))
+    card["core"] = parse_core(card.get("core"))
 
-    has_important = important
     for i, sub in enumerate(card.get("subcards", [])):
-        if process_card(sub, path + [i]):
-            has_important = True
-    card["has_important"] = has_important
-
-    return has_important
+        process_card(sub, path + [i])
 
 
 def load_document():
@@ -219,11 +225,23 @@ def api_edit_card():
     elif "contacts" in node:
         del node["contacts"]
 
-    status = encode_status(body.get("trl"), bool(body.get("important")))
+    status = encode_status(body.get("trl"))
     if status:
         node["status"] = status
     elif "status" in node:
         del node["status"]
+
+    priority = parse_priority(body.get("priority"))
+    if priority:
+        node["priority"] = priority
+    elif "priority" in node:
+        del node["priority"]
+
+    core = parse_core(body.get("core"))
+    if core:
+        node["core"] = core
+    elif "core" in node:
+        del node["core"]
 
     save_document(doc)
     return jsonify(ok=True, path=path)
