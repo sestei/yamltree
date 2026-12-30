@@ -56,6 +56,7 @@ COLLAPSE_LABEL_COLOR = "#777777"
 REDACTED_BADGE_COLOR = "#999999"
 REDACTED_BADGE_TEXT = "TRL ???"
 BADGE_GAP = 4
+BADGE_ROW_GAP = 4
 # Priority no longer gets its own pillbox; it colors the card border instead.
 PRIORITY_BORDER_COLORS = {"low": "#2e7d32", "med": "#b8860b", "high": "#c62828"}
 CORE_BG_COLOR = "#d6ebff"
@@ -106,11 +107,14 @@ def card_priority(card):
 
 
 def card_core(card):
+    """Returns a list of core designators (possibly empty). `core` may be a
+    YAML list (the canonical form) or, for convenience/back-compat, a plain
+    comma-separated string."""
     raw = card.get("core")
     if raw is None:
-        return None
-    text = str(raw).strip()
-    return text or None
+        return []
+    values = raw if isinstance(raw, (list, tuple)) else str(raw).split(",")
+    return [str(v).strip() for v in values if str(v).strip()]
 
 
 def wrap_to_width(text, font, size, max_width):
@@ -153,7 +157,8 @@ class Box:
         self.effective_trl = None
         self.trl_inherited = False
         self.priority = None
-        self.core = None
+        self.core_values = []
+        self.badge_rows = []
         self.title_lines = []
         self.contact_lines = []
         self.desc_lines = []
@@ -162,7 +167,7 @@ class Box:
     def compute_content(self, redact_trl=False):
         self.trl = card_status(self.card)
         self.priority = card_priority(self.card)
-        self.core = card_core(self.card)
+        self.core_values = card_core(self.card)
         title = self.card.get("title") or "Untitled"
         avail = BOX_WIDTH - 2 * PAD
 
@@ -180,10 +185,66 @@ class Box:
                 if para:
                     self.desc_lines.extend(wrap_to_width(para, BODY_FONT, BODY_SIZE, avail))
 
+    def _build_badges(self, redact_trl):
+        """Badge specs for the badge row(s): TRL pill (if any) followed by one
+        pill per core designator (or a single placeholder pill if none)."""
+        badges = []
+        if self.effective_trl or redact_trl:
+            if redact_trl:
+                color = REDACTED_BADGE_COLOR
+                text = REDACTED_BADGE_TEXT
+                hollow = False
+            else:
+                color = trl_border_color(self.effective_trl)
+                text = "TRL{}".format(self.effective_trl)
+                if self.trl_inherited:
+                    text += " ✦"
+                hollow = self.trl_inherited
+            badges.append({"text": text, "fill": color, "text_color": "#ffffff", "hollow": hollow})
+
+        if self.core_values:
+            for value in self.core_values:
+                badges.append(
+                    {"text": value, "fill": CORE_BG_COLOR, "text_color": CORE_TEXT_COLOR, "hollow": False}
+                )
+        else:
+            badges.append(
+                {
+                    "text": CORE_MISSING_TEXT,
+                    "fill": CORE_MISSING_BG_COLOR,
+                    "text_color": CORE_MISSING_TEXT_COLOR,
+                    "hollow": False,
+                }
+            )
+        return badges
+
+    def _wrap_badges(self, badges, max_width):
+        """Greedily flow badges left-to-right, wrapping to a new row when the
+        next pill would overflow `max_width`."""
+        rows = []
+        row = []
+        row_width = 0.0
+        for badge in badges:
+            badge["width"] = stringWidth(badge["text"], BADGE_FONT, BADGE_SIZE) + 2 * BADGE_PAD_X
+            added = badge["width"] if not row else badge["width"] + BADGE_GAP
+            if row and row_width + added > max_width:
+                rows.append(row)
+                row = [badge]
+                row_width = badge["width"]
+            else:
+                row.append(badge)
+                row_width += added
+        if row:
+            rows.append(row)
+        return rows
+
     def compute_height(self, redact_trl=False):
+        avail = BOX_WIDTH - 2 * PAD
+        self.badge_rows = self._wrap_badges(self._build_badges(redact_trl), avail)
+
         height = PAD * 2 + len(self.title_lines) * TITLE_LEADING
-        # The priority pill is always shown, so the badge row is always present.
-        height += 2 + BADGE_HEIGHT + 4
+        # The core/placeholder pill is always shown, so the badge row is always present.
+        height += 2 + len(self.badge_rows) * BADGE_HEIGHT + (len(self.badge_rows) - 1) * BADGE_ROW_GAP + 4
         if self.contact_lines:
             height += 6 + len(self.contact_lines) * BODY_LEADING
         if self.desc_lines:
@@ -328,56 +389,32 @@ def draw_box(c, box, direction, page_width, page_height, redact_trl=False):
         c.drawString(x_left + PAD, text_y - TITLE_SIZE * 0.85, line)
         text_y -= TITLE_LEADING
 
-    # Badge row: TRL pill (if any) followed by the core pill (always shown).
+    # Badge row(s): TRL pill (if any) followed by one pill per core
+    # designator (or a placeholder), wrapping onto further rows as needed.
     text_y -= 2
-    badge_x = x_left + PAD
-    badge_bottom = text_y - BADGE_HEIGHT
-
-    if box.effective_trl or redact_trl:
-        if redact_trl:
-            badge_color = REDACTED_BADGE_COLOR
-            badge_text = REDACTED_BADGE_TEXT
-        else:
-            badge_color = trl_border_color(box.effective_trl)
-            badge_text = "TRL{}".format(box.effective_trl)
-            if box.trl_inherited:
-                badge_text += " ✦"
-        badge_w = stringWidth(badge_text, BADGE_FONT, BADGE_SIZE) + 2 * BADGE_PAD_X
-        if box.trl_inherited and not redact_trl:
-            # Hollow pill for an inherited (derived, not explicitly set) TRL.
-            c.setFillColor(HexColor("#ffffff"))
-            c.setStrokeColor(HexColor(badge_color))
-            c.setLineWidth(1)
-            c.roundRect(badge_x, badge_bottom, badge_w, BADGE_HEIGHT, 3, fill=1, stroke=1)
-            c.setFillColor(HexColor(badge_color))
-        else:
-            c.setFillColor(HexColor(badge_color))
-            c.roundRect(badge_x, badge_bottom, badge_w, BADGE_HEIGHT, 3, fill=1, stroke=0)
-            c.setFillColor(HexColor("#ffffff"))
-        c.setFont(BADGE_FONT, BADGE_SIZE)
-        c.drawCentredString(
-            badge_x + badge_w / 2, badge_bottom + BADGE_HEIGHT / 2 - BADGE_SIZE * 0.35, badge_text
-        )
-        badge_x += badge_w + BADGE_GAP
-
-    if box.core:
-        core_bg = CORE_BG_COLOR
-        core_text_color = CORE_TEXT_COLOR
-        core_text = box.core
-    else:
-        core_bg = CORE_MISSING_BG_COLOR
-        core_text_color = CORE_MISSING_TEXT_COLOR
-        core_text = CORE_MISSING_TEXT
-    core_w = stringWidth(core_text, BADGE_FONT, BADGE_SIZE) + 2 * BADGE_PAD_X
-    c.setFillColor(HexColor(core_bg))
-    c.roundRect(badge_x, badge_bottom, core_w, BADGE_HEIGHT, 3, fill=1, stroke=0)
-    c.setFillColor(HexColor(core_text_color))
-    c.setFont(BADGE_FONT, BADGE_SIZE)
-    c.drawCentredString(
-        badge_x + core_w / 2, badge_bottom + BADGE_HEIGHT / 2 - BADGE_SIZE * 0.35, core_text
-    )
-
-    text_y = badge_bottom - 4
+    for row_i, row in enumerate(box.badge_rows):
+        badge_x = x_left + PAD
+        badge_bottom = text_y - BADGE_HEIGHT
+        for badge in row:
+            badge_w = badge["width"]
+            if badge["hollow"]:
+                # Hollow pill for an inherited (derived, not explicitly set) TRL.
+                c.setFillColor(HexColor("#ffffff"))
+                c.setStrokeColor(HexColor(badge["fill"]))
+                c.setLineWidth(1)
+                c.roundRect(badge_x, badge_bottom, badge_w, BADGE_HEIGHT, 3, fill=1, stroke=1)
+                c.setFillColor(HexColor(badge["fill"]))
+            else:
+                c.setFillColor(HexColor(badge["fill"]))
+                c.roundRect(badge_x, badge_bottom, badge_w, BADGE_HEIGHT, 3, fill=1, stroke=0)
+                c.setFillColor(HexColor(badge["text_color"]))
+            c.setFont(BADGE_FONT, BADGE_SIZE)
+            c.drawCentredString(
+                badge_x + badge_w / 2, badge_bottom + BADGE_HEIGHT / 2 - BADGE_SIZE * 0.35, badge["text"]
+            )
+            badge_x += badge_w + BADGE_GAP
+        is_last_row = row_i == len(box.badge_rows) - 1
+        text_y = badge_bottom - (4 if is_last_row else BADGE_ROW_GAP)
 
     if box.contact_lines:
         text_y -= 6

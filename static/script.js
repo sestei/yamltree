@@ -312,9 +312,28 @@
     var coreInput = document.createElement("input");
     coreInput.type = "text";
     coreInput.className = "edit-core-input";
-    coreInput.value = card.core || "";
-    coreInput.placeholder = "Core designator (e.g. P-II.1.3)";
+    coreInput.value = (card.core || []).join(", ");
+    coreInput.placeholder = "Core designator(s), comma-separated (e.g. P-II.1.3, P-II.3.1)";
     form.appendChild(coreInput);
+
+    function collectCore() {
+      return coreInput.value
+        .split(",")
+        .map(function (s) {
+          return s.trim();
+        })
+        .filter(function (s) {
+          return s;
+        });
+    }
+
+    function arraysEqual(a, b) {
+      if (a.length !== b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false;
+      }
+      return true;
+    }
 
     var contactsWrap = document.createElement("div");
     contactsWrap.className = "contact-edit-rows";
@@ -393,7 +412,7 @@
         collectContacts().length === (card.contacts || []).length &&
         selectedTrl === (card.trl || null) &&
         selectedPriority === (card.priority || null) &&
-        coreInput.value.trim() === (card.core || "")
+        arraysEqual(collectCore(), card.core || [])
       );
     }
 
@@ -409,7 +428,7 @@
         contacts: collectContacts(),
         trl: selectedTrl,
         priority: selectedPriority,
-        core: coreInput.value,
+        core: collectCore(),
       })
         .then(function () {
           editingPath = null;
@@ -477,10 +496,19 @@
       header.appendChild(badge);
     }
 
-    var coreBadge = document.createElement("span");
-    coreBadge.className = "card-core-badge" + (card.core ? "" : " missing");
-    coreBadge.textContent = card.core || "P-?";
-    header.appendChild(coreBadge);
+    if (card.core && card.core.length) {
+      card.core.forEach(function (value) {
+        var coreBadge = document.createElement("span");
+        coreBadge.className = "card-core-badge";
+        coreBadge.textContent = value;
+        header.appendChild(coreBadge);
+      });
+    } else {
+      var missingBadge = document.createElement("span");
+      missingBadge.className = "card-core-badge missing";
+      missingBadge.textContent = "P-?";
+      header.appendChild(missingBadge);
+    }
 
     if (hasChildren(card)) {
       var toggle = document.createElement("span");

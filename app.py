@@ -52,10 +52,13 @@ def parse_priority(raw):
 
 
 def parse_core(raw):
+    """Returns a list of core designators (possibly empty). `core` may be a
+    YAML list (the canonical form) or, for convenience/back-compat, a plain
+    comma-separated string."""
     if raw is None:
-        return None
-    text = str(raw).strip()
-    return text or None
+        return []
+    values = raw if isinstance(raw, list) else str(raw).split(",")
+    return [str(v).strip() for v in values if str(v).strip()]
 
 
 def to_plain(node):
@@ -264,6 +267,9 @@ def api_insert_card():
     if kind == "child":
         if node.get("subcards"):
             return jsonify(error="card already has children"), 400
+        parent_core = parse_core(node.get("core"))
+        if parent_core:
+            new_card["core"] = parent_core
         node["subcards"] = [new_card]
         new_path = path + [0]
     elif kind == "sibling":
